@@ -389,7 +389,7 @@
 </head>
 <body>
 
-<div class="status-banner" id="statusBanner">⚠️ التخزين الدائم غير مفعّل فهاد النافذة — الصفحة راه غير منشورة (Publish)، أو كتصفحها فنافذة مختلفة عن ديك اللي نشرتيها. اضغط على زر "Publish" فوق الصفحة، وخدم من الرابط اللي غيعطيك.</div>
+<div class="status-banner" id="statusBanner">⚠️ ماكاينش اتصال بقاعدة البيانات (Firebase). تأكد من قواعد الأمان (Rules) فـ Firestore و Storage، وأن الإنترنت خدام.</div>
 
 <header>
   <div class="topbar">
@@ -432,7 +432,7 @@
   <div class="modal">
     <button class="close-x" onclick="closeForm()">×</button>
     <h3 id="formTitle">إضافة بحث جديد</h3>
-    <div class="hint">📎 تقدر ترفع ملف PDF مباشرة (أقل من 4 ميغا) باش يتحمّل من الموقع ديركت، أو تحط رابط خارجي (Google Drive) إلا كان الملف كبير.</div>
+    <div class="hint">📎 تقدر ترفع ملف PDF مباشرة (أقل من 15 ميغا) باش يتحمّل من الموقع ديركت، أو تحط رابط خارجي (Google Drive) إلا كان الملف كبير.</div>
     <form id="entryForm" onsubmit="submitEntry(event)">
       <input type="hidden" id="entryId">
       <div class="field">
@@ -510,8 +510,27 @@
 
 <div class="toast" id="toast"></div>
 
-<script>
-const STORAGE_KEY = 'tadlist-inu-entries';
+<script type="module">
+import { initializeApp } from "https://www.gstatic.com/firebasejs/10.13.0/firebase-app.js";
+import {
+  getFirestore, collection, doc, setDoc, getDocs, deleteDoc, query, orderBy
+} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-firestore.js";
+import {
+  getStorage, ref, uploadBytes, getDownloadURL, deleteObject
+} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-storage.js";
+
+const firebaseConfig = {
+  apiKey: "AIzaSyCVNOWUBLMN5ajTmXyvJZw7zQSk-8UgoRo",
+  authDomain: "tadlist-inu.firebaseapp.com",
+  projectId: "tadlist-inu",
+  storageBucket: "tadlist-inu.firebasestorage.app",
+  messagingSenderId: "757792097223",
+  appId: "1:757792097223:web:4029653ad31a67ac71cfe2"
+};
+const app = initializeApp(firebaseConfig);
+const db = getFirestore(app);
+const storage = getStorage(app);
+
 const ADMIN_PASSWORD = 'anir2024464anir'; // كلمة سر المشرف
 const CATEGORIES = ['الكل','بحث التخرج','الملف التراكمي','تقرير التدريب الميداني','مشروع شخصي'];
 
@@ -523,7 +542,7 @@ function showToast(msg){
   const t = document.getElementById('toast');
   t.textContent = msg;
   t.classList.add('show');
-  setTimeout(()=>t.classList.remove('show'), 2200);
+  setTimeout(()=>t.classList.remove('show'), 2600);
 }
 
 function renderChips(){
@@ -538,42 +557,18 @@ function renderChips(){
   });
 }
 
-async function checkStorageHealth(){
-  const banner = document.getElementById('statusBanner');
-  try{
-    const testVal = 'ok-' + Date.now();
-    await window.storage.set('tadlist-inu-heartbeat', testVal, true);
-    const res = await window.storage.get('tadlist-inu-heartbeat', true);
-    if(res && res.value === testVal){
-      banner.classList.remove('show');
-      return true;
-    }
-    banner.classList.add('show');
-    return false;
-  }catch(e){
-    banner.classList.add('show');
-    return false;
-  }
-}
-
 async function loadEntries(){
   document.getElementById('gridContainer').innerHTML = `<div class="empty-state"><p>⏳ كنحمّلو البحوث…</p></div>`;
   try{
-    const res = await window.storage.get(STORAGE_KEY, true);
-    entries = res && res.value ? JSON.parse(res.value) : [];
+    const q = query(collection(db,'entries'), orderBy('dateAdded','desc'));
+    const snap = await getDocs(q);
+    entries = snap.docs.map(d=>({ id:d.id, ...d.data() }));
+    document.getElementById('statusBanner').classList.remove('show');
   }catch(e){
     entries = [];
+    document.getElementById('statusBanner').classList.add('show');
   }
   renderEntries();
-}
-
-async function saveEntries(){
-  try{
-    const res = await window.storage.set(STORAGE_KEY, JSON.stringify(entries), true);
-    if(!res) showToast('⚠️ ما تسجلاتش البيانات — تأكد أن الصفحة منشورة (Publish)');
-  }catch(e){
-    showToast('⚠️ ماكيتسجلش بشكل دائم إلا ملي تنشر الصفحة (Publish)');
-  }
 }
 
 function renderEntries(){
@@ -581,7 +576,7 @@ function renderEntries(){
   const term = document.getElementById('searchInput').value.trim().toLowerCase();
   let list = entries.filter(e=>{
     const matchCat = activeCategory==='الكل' || e.type===activeCategory;
-    const hay = (e.title+' '+e.author+' '+e.field).toLowerCase();
+    const hay = (e.title+' '+e.author+' '+(e.field||'')).toLowerCase();
     const matchTerm = !term || hay.includes(term);
     return matchCat && matchTerm;
   });
@@ -603,10 +598,7 @@ function renderEntries(){
       <div class="meta">${escapeHtml(e.author)} ${e.year ? '· '+escapeHtml(e.year) : ''}${e.field ? ' · '+escapeHtml(e.field) : ''}</div>
       ${e.desc ? `<div class="desc">${escapeHtml(e.desc)}</div>` : ''}
       <div class="card-actions">
-        ${e.mode==='file'
-          ? `<button class="btn btn-primary" onclick="downloadEntry('${e.id}','${escapeAttr(e.fileName||e.title)}')">⬇️ تحميل PDF</button>`
-          : `<a class="btn btn-primary" href="${escapeAttr(e.link)}" target="_blank" rel="noopener">📄 فتح / تحميل</a>`
-        }
+        <a class="btn btn-primary" href="${escapeAttr(e.link)}" target="_blank" rel="noopener">📄 فتح / تحميل</a>
         ${isAdmin ? `
           <button class="btn btn-ghost" onclick="editEntry('${e.id}')">✏️ تعديل</button>
           <button class="btn btn-danger" onclick="deleteEntry('${e.id}')">🗑️ حذف</button>
@@ -620,31 +612,6 @@ function escapeHtml(str){
   return String(str||'').replace(/[&<>"']/g, m=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
 }
 function escapeAttr(str){ return escapeHtml(str); }
-
-function readFileAsDataURL(file){
-  return new Promise((resolve,reject)=>{
-    const r = new FileReader();
-    r.onload = ()=>resolve(r.result);
-    r.onerror = ()=>reject(new Error('read failed'));
-    r.readAsDataURL(file);
-  });
-}
-
-async function downloadEntry(id, fileName){
-  try{
-    showToast('كنجهزو الملف…');
-    const res = await window.storage.get('pdf:'+id, true);
-    if(!res || !res.value){ showToast('⚠️ الملف غير موجود'); return; }
-    const a = document.createElement('a');
-    a.href = res.value;
-    a.download = (fileName || 'بحث') + '.pdf';
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-  }catch(e){
-    showToast('⚠️ تعذر تحميل الملف');
-  }
-}
 
 function toggleUploadMode(){
   const mode = document.querySelector('input[name=uploadMode]:checked').value;
@@ -661,7 +628,7 @@ function openForm(entry=null){
   document.getElementById('fField').value = entry ? entry.field : '';
   document.getElementById('fYear').value = entry ? entry.year : '';
   document.getElementById('fDesc').value = entry ? entry.desc : '';
-  document.getElementById('fLink').value = entry && entry.link ? entry.link : '';
+  document.getElementById('fLink').value = entry && entry.mode==='link' && entry.link ? entry.link : '';
   document.getElementById('fFile').value = '';
 
   const mode = entry ? (entry.mode || 'link') : 'file';
@@ -684,84 +651,92 @@ function editEntry(id){
 
 async function deleteEntry(id){
   if(!confirm('واش متأكد بغيتي تحذف هاد البحث؟')) return;
+  const e = entries.find(x=>x.id===id);
+  try{
+    await deleteDoc(doc(db,'entries',id));
+    if(e && e.storagePath){
+      try{ await deleteObject(ref(storage, e.storagePath)); }catch(err){}
+    }
+  }catch(err){
+    showToast('⚠️ تعذر الحذف: ' + (err.message||'تحقق من الاتصال'));
+    return;
+  }
   entries = entries.filter(x=>x.id!==id);
-  await saveEntries();
-  try{ await window.storage.delete('pdf:'+id, true); }catch(e){}
   renderEntries();
   showToast('تحذف البحث');
 }
 
 async function submitEntry(ev){
   ev.preventDefault();
-  const id = document.getElementById('entryId').value;
+  const id = document.getElementById('entryId').value || null;
   const mode = document.querySelector('input[name=uploadMode]:checked').value;
   const fileInput = document.getElementById('fFile');
   const newFile = fileInput.files && fileInput.files[0];
   const oldEntry = id ? entries.find(x=>x.id===id) : null;
+  const docRef = id ? doc(db,'entries',id) : doc(collection(db,'entries'));
+  const finalId = docRef.id;
 
-  let fileName = '';
-  let dataUrlToStore = null;
+  let link = '', fileName = '', storagePath = '';
 
   if(mode === 'file'){
     if(newFile){
-      if(newFile.size > 4*1024*1024){
-        showToast('⚠️ الملف كبير (فوق 4 ميغا)، استعمل رابط خارجي عوضو');
+      if(newFile.size > 15*1024*1024){
+        showToast('⚠️ الملف كبير، حاول ملف أصغر من 15 ميغا أو استعمل رابط خارجي');
         return;
       }
+      showToast('⏳ كنرفعو الملف…');
       try{
-        dataUrlToStore = await readFileAsDataURL(newFile);
+        const path = 'pdfs/' + finalId + '-' + newFile.name;
+        const sRef = ref(storage, path);
+        await uploadBytes(sRef, newFile);
+        link = await getDownloadURL(sRef);
+        fileName = newFile.name;
+        storagePath = path;
+        if(oldEntry && oldEntry.storagePath && oldEntry.storagePath !== path){
+          try{ await deleteObject(ref(storage, oldEntry.storagePath)); }catch(e){}
+        }
       }catch(e){
-        showToast('⚠️ تعذرت قراءة الملف');
+        showToast('⚠️ تعذر رفع الملف: ' + (e.message||'تحقق من قواعد Storage'));
         return;
       }
-      fileName = newFile.name;
-    } else if(oldEntry && oldEntry.mode === 'file' && oldEntry.fileName){
-      fileName = oldEntry.fileName; // كيبقى نفس الملف القديم
+    } else if(oldEntry && oldEntry.mode==='file' && oldEntry.link){
+      link = oldEntry.link; fileName = oldEntry.fileName||''; storagePath = oldEntry.storagePath||'';
     } else {
       showToast('⚠️ خاصك تختار ملف PDF');
       return;
     }
   } else {
-    const linkVal = document.getElementById('fLink').value.trim();
-    if(!linkVal){
-      showToast('⚠️ خاصك تحط رابط الملف');
-      return;
+    link = document.getElementById('fLink').value.trim();
+    if(!link){ showToast('⚠️ خاصك تحط رابط الملف'); return; }
+    if(oldEntry && oldEntry.storagePath){
+      try{ await deleteObject(ref(storage, oldEntry.storagePath)); }catch(e){}
     }
   }
 
   const data = {
-    id: id || 'e_' + Date.now() + '_' + Math.random().toString(36).slice(2,7),
     title: document.getElementById('fTitle').value.trim(),
     author: document.getElementById('fAuthor').value.trim(),
     type: document.getElementById('fType').value,
     field: document.getElementById('fField').value.trim(),
     year: document.getElementById('fYear').value.trim(),
     desc: document.getElementById('fDesc').value.trim(),
-    mode: mode,
-    link: mode === 'link' ? document.getElementById('fLink').value.trim() : '',
-    fileName: mode === 'file' ? fileName : '',
-    dateAdded: id ? (oldEntry||{}).dateAdded || Date.now() : Date.now()
+    mode, link, fileName, storagePath,
+    dateAdded: (oldEntry && oldEntry.dateAdded) || Date.now()
   };
 
-  if(id){
-    entries = entries.map(x=> x.id===id ? data : x);
-  }else{
-    entries.push(data);
-  }
-
   try{
-    if(mode === 'file' && dataUrlToStore){
-      await window.storage.set('pdf:'+data.id, dataUrlToStore, true);
-    } else if(mode === 'link' && oldEntry && oldEntry.mode === 'file'){
-      // تبدل من ملف مرفوع لرابط خارجي: نمسحو الملف القديم
-      await window.storage.delete('pdf:'+data.id, true);
-    }
+    await setDoc(docRef, data);
   }catch(e){
-    showToast('⚠️ وقع خطأ فتخزين الملف');
+    showToast('⚠️ ماتسجلش البحث: ' + (e.message||'تحقق من قواعد Firestore'));
     return;
   }
 
-  await saveEntries();
+  if(id){
+    entries = entries.map(x=> x.id===id ? {id, ...data} : x);
+  }else{
+    entries.push({id: finalId, ...data});
+  }
+
   closeForm();
   renderEntries();
   showToast(id ? 'تحدّث البحث' : 'تزاد البحث بنجاح');
@@ -798,8 +773,17 @@ function tryLogin(){
   }
 }
 
+window.handleAdminClick = handleAdminClick;
+window.closeLogin = closeLogin;
+window.tryLogin = tryLogin;
+window.openForm = openForm;
+window.closeForm = closeForm;
+window.editEntry = editEntry;
+window.deleteEntry = deleteEntry;
+window.submitEntry = submitEntry;
+window.toggleUploadMode = toggleUploadMode;
+
 renderChips();
-checkStorageHealth();
 loadEntries();
 </script>
 
